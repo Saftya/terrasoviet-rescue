@@ -1,0 +1,4 @@
+docs/*.zip
+data/**/*.zip
+docs/TerraSoviet_Hackathon_Guide.pdf
+EOF

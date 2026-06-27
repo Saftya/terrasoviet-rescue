@@ -20,9 +20,13 @@ class Config:
         self.api_key = os.environ.get(self._cfg["api"]["api_key_env"])
         if not self.base_url or not self.api_key:
             raise RuntimeError(
-                "Не заданы ALEM_BASE_URL / ALEM_API_KEY. "
-                "Скопируйте .env.example в .env и впишите значения."
+                "Missing ALEM_BASE_URL / ALEM_API_KEY. "
+                "Copy .env.example to .env and fill in the values before running the pipeline."
             )
+
+        model_override = os.environ.get("ALEM_MODEL")
+        if model_override:
+            self._cfg["models"]["ocr"] = model_override
 
         m = self._cfg.get("minio", {})
         self.minio = {

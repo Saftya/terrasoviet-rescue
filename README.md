@@ -1,73 +1,78 @@
-# TerraSoviet Data Rescue — Track 1 (NLP & Document AI)
+# TerraSoviet Data Rescue
 
-Конвейер для оцифровки советских геологических отчётов (архив №25834,
-Агадырская ГПП, 1970–1973): **OCR → извлечение геологических сущностей →
-структурированный JSON**, готовый к геопривязке (Track 3).
+TerraSoviet Data Rescue is a minimal hackathon submission for a Track 1 + Track 3 bridge. It processes Soviet geological scanned PDFs, extracts structured site information, and converts coordinate catalogs from Pulkovo 1942 (EPSG:4284) to WGS84 (EPSG:4326).
 
-## Стек (Alem.ai, OpenAI-совместимый API — `https://llm.alem.ai/v1`)
+## Problem
+Soviet geological reports are often available only as scanned PDFs, and coordinate catalogs may use legacy Soviet datums. This makes the data hard to search, compare, and georeference at scale.
 
-| Этап | Модель | Endpoint |
-|------|--------|----------|
-| OCR выцветшей кириллицы | `deepseek-ocr` | `/v1/chat/completions` |
-| Извлечение сущностей в JSON | `qwen3-6` | `/v1/chat/completions` |
-| Матчинг названий участков (опц.) | `text-1024` | `/v1/embeddings` |
-| Ранжирование для RAG/QA (опц.) | `reranker` | `/v1/rerank` |
+## Solution
+The repository provides a lightweight, reproducible pipeline that:
+- OCRs scanned geological documents,
+- extracts structured geological site records as JSON,
+- parses coordinate catalog text and transforms it to WGS84,
+- writes reproducible outputs that can be reviewed and reused.
 
-> **MinIO обязателен:** Deepseek OCR принимает картинку только по публичному
-> URL, поэтому каждый файл сначала грузится в MinIO, а в OCR уходит
-> presigned-ссылка. Настройте `MINIO_*` в `.env`.
+## Implemented Tracks
+- Track 1: OCR and structured extraction from Soviet geological scanned PDFs.
+- Track 3: coordinate extraction and transformation from Pulkovo 1942 EPSG:4284 to WGS84 EPSG:4326.
+- Track 2 is not claimed as a full map-vectorization solution. The repository only includes OCR-based map-label support and should not be presented as full GeoJSON/Shapefile vectorization unless that functionality is added later.
 
-## Структура
+## Architecture
+- Configuration and paths are stored in [config/config.yaml](config/config.yaml).
+- The entry point is [scripts/run_pipeline.py](scripts/run_pipeline.py).
+- OCR and LLM calls are handled in [src/clients](src/clients).
+- Extraction logic lives in [src/extract](src/extract).
+- The pipeline orchestration is in [src/pipeline.py](src/pipeline.py).
 
-```
-terrasoviet-rescue/
-├── config/config.yaml        # вся настройка, без хардкода
-├── data/
-│   ├── raw/{reports,catalogs,maps}/   # сюда кладём входные файлы
-│   ├── interim/              # OCR-текст, промежуточное
-│   └── processed/            # итоговые JSON
-├── src/
-│   ├── config.py             # загрузка YAML + .env
-│   ├── clients/{ocr_client,llm_client}.py
-│   ├── ingest/{pdf_to_images,image_loader}.py
-│   ├── extract/{schema,entities,coordinates}.py
-│   ├── utils/logging_conf.py
-│   └── pipeline.py           # оркестратор
-├── scripts/run_pipeline.py   # точка входа (CLI)
-├── outputs/                  # логи, failed.log
-├── requirements.txt
-└── .env.example
-```
-
-## Установка
-
+## Installation
 ```bash
-python -m venv .venv && source .venv/bin/activate
+python -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env          # впишите ALEM_BASE_URL и ALEM_API_KEY
+cp .env.example .env
 ```
 
-## Данные
+## Environment Variables
+The repository expects the following environment variables:
+- ALEM_BASE_URL
+- ALEM_API_KEY
+- ALEM_MODEL
+- MINIO_ENDPOINT
+- MINIO_ACCESS_KEY
+- MINIO_SECRET_KEY
+- MINIO_BUCKET
+- OCR_LANG
+- SOURCE_CRS
+- TARGET_CRS
 
-Положите файлы по папкам: отчёты → `data/raw/reports/`, каталог координат →
-`data/raw/catalogs/`, плитки карт (две папки по 50) → `data/raw/maps/<имя_карты>/`.
-
-## Запуск
-
+## Usage
 ```bash
+python scripts/run_pipeline.py --help
 python scripts/run_pipeline.py --stage all
-# или поэтапно: --stage ocr | extract | maps | coords
 ```
+Supported stages:
+- ocr
+- extract
+- legend
+- maps
+- coords
+- all
 
-Результаты появятся в `data/processed/`: `sites.json`, `map_labels.json`,
-`coordinates.json`.
+## Outputs
+The pipeline writes JSON outputs to [data/processed](data/processed) when the relevant inputs are present:
+- sites.json
+- map_labels.json
+- glossary.json
+- coordinates.json
 
-## Под критерии жюри
+Example files are included in [examples](examples).
 
-- **Без хардкода** — все пути и модели в `config/config.yaml`.
-- **Масштабируемость** — один вызов обрабатывает любую папку документов; ретраи
-  на API через `tenacity`.
-- **Устойчивость** — сбой на одном документе не роняет конвейер, ошибки идут в
-  `outputs/failed.log`.
-- **Воспроизводимость** — `requirements.txt` + `.env.example` + единый
-  `run_pipeline.py`.
+## Limitations
+- This submission is intentionally lightweight and focuses on reproducibility and a clear bridge between OCR extraction and coordinate transformation.
+- It depends on external OCR/LLM services and MinIO for image hosting.
+- Full Track 2 map vectorization to GeoJSON/Shapefile is not implemented here.
+
+## Reproducibility Notes
+- The project uses repo-relative paths from [config/config.yaml](config/config.yaml).
+- The environment contract is documented in [.env.example](.env.example).
+- Sample outputs are provided in [examples](examples) to make the expected structure easier to inspect.
