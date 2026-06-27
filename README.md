@@ -1,84 +1,365 @@
 # TerraSoviet Data Rescue
 
-TerraSoviet Data Rescue is a minimal hackathon submission for a Track 1 + Track 3 bridge. It processes Soviet geological scanned PDFs, extracts structured site information, and converts coordinate catalogs from Pulkovo 1942 (EPSG:4284) to WGS84 (EPSG:4326).
+## Project focus
 
-## Problem
-Soviet geological reports are often available only as scanned PDFs, and coordinate catalogs may use legacy Soviet datums. This makes the data hard to search, compare, and georeference at scale.
+This repository implements a reproducible pipeline for **TerraSoviet Data Rescue**.
 
-## Solution
-The repository provides a lightweight, reproducible pipeline that:
-- OCRs scanned geological documents,
-- extracts structured geological site records as JSON,
-- parses coordinate catalog text and transforms it to WGS84,
-- writes reproducible outputs that can be reviewed and reused.
+Primary focus:
 
-## Implemented Tracks
-- Track 1: OCR and structured extraction from Soviet geological scanned PDFs.
-- Track 3: coordinate extraction and transformation from Pulkovo 1942 EPSG:4284 to WGS84 EPSG:4326.
-- Track 2 is not claimed as a full map-vectorization solution. The repository only includes OCR-based map-label support and should not be presented as full GeoJSON/Shapefile vectorization unless that functionality is added later.
+* **Track 1 — NLP and Document AI for historical geological reports**
 
-## Architecture
-- Configuration and paths are stored in [config/config.yaml](config/config.yaml).
-- The entry point is [scripts/run_pipeline.py](scripts/run_pipeline.py).
-- OCR and LLM calls are handled in [src/clients](src/clients).
-- Extraction logic lives in [src/extract](src/extract).
-- The pipeline orchestration is in [src/pipeline.py](src/pipeline.py).
+  * OCR for scanned Soviet geological PDF reports.
+  * Extraction of geological entities from OCR text.
+  * Structured JSON output for geological sites.
 
-## Installation
+Additional implemented bridge:
+
+* **Track 3 — Coordinate extraction and WGS84 export**
+
+  * Coordinate extraction from the coordinate catalog included in the Track 1 dataset.
+  * Soft validation and filtering of OCR artifacts.
+  * Export of valid coordinate points to WGS84 GeoJSON.
+
+This project does **not** claim full Track 2 map vectorization. The produced GeoJSON contains extracted coordinate points, not vectorized geological map layers.
+
+---
+
+## What is implemented
+
+### Track 1: OCR and structured extraction
+
+The Track 1 pipeline processes scanned geological reports and creates structured machine-readable output.
+
+Current flow:
+
+```text
+PDF reports
+  → page images
+  → OCR with Deepseek OCR
+  → combined OCR text
+  → semantic extraction with qwen3-6
+  → structured geological sites JSON
+```
+
+Main Track 1 output:
+
+```text
+data/processed/sites.json
+```
+
+Intermediate OCR output:
+
+```text
+data/interim/reports_text.txt
+```
+
+The `sites.json` file contains extracted geological site records with fields such as:
+
+```json
+{
+  "name": "Толагай",
+  "ore_node": "Толагайский рудный узел",
+  "gold_content": {
+    "min_gt": 0.01,
+    "max_gt": 23.9,
+    "avg_gt": 10.0
+  },
+  "vein_thickness_m": [0.4, 1.2],
+  "extent_m": 275.0,
+  "forecast_reserves_kg": 540.0,
+  "associated_minerals": [],
+  "assessment": "перспективный",
+  "coordinates": null,
+  "source_doc": null
+}
+```
+
+If the extraction LLM is unavailable, the pipeline falls back to rule-based extraction and still writes structured JSON instead of failing.
+
+---
+
+### Track 3 bridge: coordinate extraction and GeoJSON export
+
+The coordinate stage extracts coordinate points from the coordinate catalog, validates them, and exports modern WGS84 geospatial files.
+
+Current coordinate processing result on the demo dataset:
+
+```text
+raw = 64
+valid = 63
+named = 40
+rejected = 1
+```
+
+Coordinate outputs:
+
+```text
+data/processed/coordinates_raw.json
+data/processed/coordinates_valid.json
+data/processed/coordinates_named.json
+data/processed/rejected_coordinates.json
+data/processed/coordinates_wgs84.geojson
+```
+
+The coordinate pipeline keeps raw data, filters obvious OCR artifacts, and writes rejected points separately for quality control.
+
+Example rejected coordinate:
+
+```json
+{
+  "name": "за",
+  "lat": 20.1660038031062,
+  "lon": 20.21551051513928,
+  "reject_reason": "outside_kazakhstan_bounds_or_invalid_coordinates"
+}
+```
+
+The GeoJSON output uses the correct GeoJSON coordinate order:
+
+```text
+[longitude, latitude]
+```
+
+The CRS transformation is configured as:
+
+```text
+SOURCE_CRS=EPSG:4284
+TARGET_CRS=EPSG:4326
+```
+
+---
+
+## Repository structure
+
+```text
+.
+├── config/
+│   └── config.yaml
+├── scripts/
+│   └── run_pipeline.py
+├── src/
+│   ├── clients/
+│   │   ├── llm_client.py
+│   │   ├── ocr_client.py
+│   │   ├── paddle_ocr_client.py
+│   │   └── storage.py
+│   ├── extract/
+│   │   ├── coordinates.py
+│   │   ├── entities.py
+│   │   └── schema.py
+│   ├── ingest/
+│   │   ├── pdf_to_images.py
+│   │   ├── image_loader.py
+│   │   └── manifest.py
+│   ├── config.py
+│   └── pipeline.py
+├── examples/
+├── docs/
+├── .env.example
+├── requirements.txt
+└── README.md
+```
+
+Runtime-generated files are written under:
+
+```text
+data/interim/
+data/processed/
+outputs/
+```
+
+These directories are ignored by Git.
+
+---
+
+## Setup
+
+Create and activate a virtual environment:
+
 ```bash
 python -m venv .venv
 source .venv/bin/activate
+```
+
+Install dependencies:
+
+```bash
 pip install -r requirements.txt
+```
+
+Create a local environment file:
+
+```bash
 cp .env.example .env
 ```
 
-## Environment Variables
-The repository expects the following environment variables:
-- ALEM_BASE_URL
-- ALEM_API_KEY
-- ALEM_MODEL
-- OCR_BACKEND
-- OCR_LANG
-- MINIO_ENDPOINT
-- MINIO_ACCESS_KEY
-- MINIO_SECRET_KEY
-- MINIO_BUCKET
-- MINIO_REGION
-- SOURCE_CRS
-- TARGET_CRS
+Fill in `.env` with OCR and extraction credentials.
 
-## Usage
+Do not commit `.env`.
+
+---
+
+## Environment variables
+
+Example configuration:
+
+```env
+ALEM_BASE_URL=https://llm.alem.ai/v1
+ALEM_API_KEY=<deepseek-ocr-api-key>
+ALEM_MODEL=deepseek-ocr
+
+EXTRACT_BASE_URL=https://llm.alem.ai/v1
+EXTRACT_API_KEY=<qwen-api-key>
+EXTRACT_MODEL=qwen3-6
+
+MINIO_ENDPOINT=<s3-endpoint>
+MINIO_ACCESS_KEY=<s3-access-key>
+MINIO_SECRET_KEY=<s3-secret-key>
+MINIO_BUCKET=<bucket-name>
+MINIO_SECURE=true
+MINIO_REGION=us-east-1
+
+OCR_BACKEND=deepseek
+OCR_LANG=rus+eng
+
+SOURCE_CRS=EPSG:4284
+TARGET_CRS=EPSG:4326
+```
+
+OCR and extraction use separate credentials because the OCR key may only have access to the OCR model, while semantic extraction uses a chat model such as `qwen3-6`.
+
+---
+
+## How to run
+
+### Check that the code compiles
+
+```bash
+python -m compileall src scripts
+```
+
+### Show CLI help
+
 ```bash
 python scripts/run_pipeline.py --help
-python scripts/run_pipeline.py --stage coords --max-pages 5
-OCR_BACKEND=paddle python scripts/run_pipeline.py --stage ocr --max-pages 5
-OCR_BACKEND=deepseek python scripts/run_pipeline.py --stage ocr --max-pages 5
 ```
-Supported stages:
-- ocr
-- extract
-- legend
-- maps
-- coords
-- all
 
-## Outputs
-The pipeline writes JSON outputs to [data/processed](data/processed) when the relevant inputs are present:
-- sites.json
-- map_labels.json
-- glossary.json
-- coordinates.json
+### Run Track 1 OCR
 
-Example files are included in [examples](examples).
+```bash
+python scripts/run_pipeline.py --stage ocr --max-pages 5
+```
 
-## Limitations
-- This submission is intentionally lightweight and focuses on reproducibility and a clear bridge between OCR extraction and coordinate transformation.
-- The default OCR backend is local PaddleOCR, which avoids MinIO/S3 dependency for demo runs.
-- Deepseek OCR via MinIO remains available as an optional fallback, but it requires S3 PutObject/URL access and may fail on restricted buckets.
-- LLM extraction requires access to the configured extraction model. If model access is denied, the pipeline writes a rule-based fallback JSON artifact instead of failing the Track 1 stage.
-- Full Track 2 map vectorization to GeoJSON/Shapefile is not implemented here.
+Output:
 
-## Reproducibility Notes
-- The project uses repo-relative paths from [config/config.yaml](config/config.yaml).
-- The environment contract is documented in [.env.example](.env.example).
-- Sample outputs are provided in [examples](examples) to make the expected structure easier to inspect.
+```text
+data/interim/reports_text.txt
+```
+
+### Run Track 1 extraction
+
+```bash
+python scripts/run_pipeline.py --stage extract
+```
+
+Output:
+
+```text
+data/processed/sites.json
+```
+
+### Run Track 3 coordinate bridge
+
+```bash
+python scripts/run_pipeline.py --stage coords --max-pages 5
+```
+
+Outputs:
+
+```text
+data/processed/coordinates_raw.json
+data/processed/coordinates_valid.json
+data/processed/coordinates_named.json
+data/processed/rejected_coordinates.json
+data/processed/coordinates_wgs84.geojson
+```
+
+### Run the full pipeline
+
+```bash
+python scripts/run_pipeline.py --stage all --max-pages 5
+```
+
+---
+
+## Current demo outputs
+
+On the current demo subset, the pipeline produces:
+
+### Track 1
+
+```text
+data/interim/reports_text.txt
+data/processed/sites.json
+```
+
+`sites.json` contains 3 extracted geological site records from the processed pages.
+
+### Track 3 bridge
+
+```text
+data/processed/coordinates_wgs84.geojson
+data/processed/coordinates_valid.json
+data/processed/rejected_coordinates.json
+```
+
+Coordinate post-processing result:
+
+```text
+raw=64 valid=63 named=40 rejected=1
+```
+
+---
+
+## Notes on Track 2
+
+This repository does not implement full Track 2 map vectorization.
+
+Track 2 requires extracting vector objects from raster maps, such as geological boundaries, faults, layers, and map features, and exporting them as Shapefile or GeoJSON. The current GeoJSON output is a coordinate-point export from catalog data, not a vectorized geological map.
+
+---
+
+## Reproducibility
+
+The project is designed to be run from the repository root using CLI stages.
+
+No local absolute paths should be hardcoded.
+
+The `--max-pages` option is provided for safe and fast demo runs on large scanned PDFs:
+
+```bash
+python scripts/run_pipeline.py --stage ocr --max-pages 5
+python scripts/run_pipeline.py --stage coords --max-pages 5
+```
+
+For larger runs, increase or remove the page limit.
+
+---
+
+## Security
+
+The following files and directories must not be committed:
+
+```text
+.env
+.envv
+.venv/
+data/raw/
+data/interim/
+data/processed/
+outputs/
+docs/*.zip
+docs/*.pdf
+```
+
+Secrets and API keys should only be stored in `.env`.
