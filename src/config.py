@@ -1,0 +1,46 @@
+"""Загрузка конфигурации: YAML + переменные окружения из .env."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import yaml
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Config:
+    def __init__(self, path: str | Path = "config/config.yaml"):
+        load_dotenv(ROOT / ".env")
+        with open(ROOT / path, "r", encoding="utf-8") as f:
+            self._cfg = yaml.safe_load(f)
+
+        self.base_url = os.environ.get(self._cfg["api"]["base_url_env"])
+        self.api_key = os.environ.get(self._cfg["api"]["api_key_env"])
+        if not self.base_url or not self.api_key:
+            raise RuntimeError(
+                "Не заданы ALEM_BASE_URL / ALEM_API_KEY. "
+                "Скопируйте .env.example в .env и впишите значения."
+            )
+
+        m = self._cfg.get("minio", {})
+        self.minio = {
+            "endpoint": os.environ.get(m.get("endpoint_env", "")),
+            "access_key": os.environ.get(m.get("access_key_env", "")),
+            "secret_key": os.environ.get(m.get("secret_key_env", "")),
+            "bucket": os.environ.get(m.get("bucket_env", "")),
+            "secure": m.get("secure", True),
+            "expires_hours": m.get("url_expires_hours", 2),
+        }
+
+    @property
+    def minio_ready(self) -> bool:
+        return all(self.minio.get(k) for k in ("endpoint", "access_key", "secret_key", "bucket"))
+
+    def __getitem__(self, key):
+        return self._cfg[key]
+
+    def path(self, key: str) -> Path:
+        """Абсолютный путь по ключу из секции paths."""
+        return ROOT / self._cfg["paths"][key]

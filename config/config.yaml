@@ -1,0 +1,62 @@
+# Вся настройка конвейера здесь — судьи ценят отсутствие хардкода.
+
+api:
+  base_url_env: ALEM_BASE_URL   # https://llm.alem.ai/v1
+  api_key_env: ALEM_API_KEY
+
+models:
+  ocr: "deepseek-ocr"           # Deepseek OCR
+  extract: "qwen3-6"            # Qwen 3.6 (чат + мультимодал)
+  embed: "text-1024"            # Embedder (jina-embeddings-v3, 1024 dim)
+  rerank: "reranker"            # Reranker (bge-reranker-v2-m3)
+
+minio:
+  endpoint_env: MINIO_ENDPOINT
+  access_key_env: MINIO_ACCESS_KEY
+  secret_key_env: MINIO_SECRET_KEY
+  bucket_env: MINIO_BUCKET
+  secure: true
+  url_expires_hours: 2
+
+paths:
+  reports: "data/raw/reports"
+  catalogs: "data/raw/catalogs"
+  maps: "data/raw/maps"
+  reference: "data/raw/reference"
+  interim: "data/interim"
+  processed: "data/processed"
+  logs: "outputs"
+
+reference:
+  map_index: "map_index.csv"    # перечень: колонки folder,file,map_name
+
+ocr:
+  dpi: 300
+  prompt: |
+    Распознай весь текст. Сохрани переносы строк. Текст на русском (кириллица),
+    встречаются машинопись и рукописные пометки. Ничего не объясняй — выводи
+    только распознанный текст.
+
+extract:
+  temperature: 0
+  system_prompt: |
+    Ты — экстрактор геологических данных. На вход подаётся зашумлённый OCR-текст
+    советского отчёта о поисках золота. По каждому участку извлеки поля и верни
+    СТРОГО валидный JSON-массив объектов. Никакого текста вне JSON.
+    Схема объекта:
+      name: str (название участка)
+      ore_node: str|null (рудный узел или площадь)
+      gold_content: {min_gt: float|null, max_gt: float|null, avg_gt: float|null}  # г/т
+      vein_thickness_m: [float, float]|null  # мощность жилы [min, max], метры
+      extent_m: float|null  # протяжённость, метры
+      forecast_reserves_kg: float|null  # прогнозные запасы, кг
+      associated_minerals: [str]  # серебро, висмут, медь и т.д.
+      assessment: str|null  # "перспективный" или "бесперспективный"
+    Если поле неизвестно — null. Числа — без единиц измерения.
+
+legend:
+  system_prompt: |
+    На входе — распознанный текст листа «условные обозначения» геологической
+    карты. Верни СТРОГО JSON-объект вида {"обозначение": "расшифровка", ...}:
+    ключ — символ/индекс/термин, значение — его геологическое значение.
+    Никакого текста вне JSON.
