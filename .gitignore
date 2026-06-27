@@ -2,7 +2,7 @@
 .venv/
 
 docs/*.zip
-docs/*.pdf
+
 data/**/*.zip
 
 data/raw/
