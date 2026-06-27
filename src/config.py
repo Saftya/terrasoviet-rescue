@@ -18,11 +18,10 @@ class Config:
 
         self.base_url = os.environ.get(self._cfg["api"]["base_url_env"])
         self.api_key = os.environ.get(self._cfg["api"]["api_key_env"])
-        if not self.base_url or not self.api_key:
-            raise RuntimeError(
-                "Missing ALEM_BASE_URL / ALEM_API_KEY. "
-                "Copy .env.example to .env and fill in the values before running the pipeline."
-            )
+        if not self.base_url:
+            self.base_url = os.environ.get("EXTRACT_BASE_URL")
+        if not self.api_key:
+            self.api_key = os.environ.get("EXTRACT_API_KEY")
 
         model_override = os.environ.get("ALEM_MODEL")
         if model_override:
@@ -30,6 +29,9 @@ class Config:
 
         self.ocr_backend = os.environ.get("OCR_BACKEND", "paddle").strip().lower() or "paddle"
         self.ocr_lang = os.environ.get("OCR_LANG", "ru")
+        self.extract_base_url = os.environ.get("EXTRACT_BASE_URL") or os.environ.get(self._cfg["api"]["base_url_env"])
+        self.extract_api_key = os.environ.get("EXTRACT_API_KEY") or os.environ.get(self._cfg["api"]["api_key_env"])
+        self.extract_model = os.environ.get("EXTRACT_MODEL") or self._cfg["models"].get("extract", "qwen3-6")
 
         m = self._cfg.get("minio", {})
 

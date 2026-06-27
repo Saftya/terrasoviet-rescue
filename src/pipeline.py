@@ -32,10 +32,16 @@ class Pipeline:
                 self.cfg.base_url, self.cfg.api_key,
                 self.cfg["models"]["ocr"], self.cfg["ocr"]["prompt"],
             )
+        extract_base_url = self.cfg.get("extract_base_url") if hasattr(self.cfg, "get") else None
+        extract_api_key = self.cfg.get("extract_api_key") if hasattr(self.cfg, "get") else None
+        extract_model = self.cfg.get("extract_model") if hasattr(self.cfg, "get") else None
         self.llm = LLMClient(
-            self.cfg.base_url, self.cfg.api_key,
-            self.cfg["models"]["extract"], self.cfg["extract"]["temperature"],
+            getattr(self.cfg, "extract_base_url", None) or self.cfg.base_url,
+            getattr(self.cfg, "extract_api_key", None) or self.cfg.api_key,
+            getattr(self.cfg, "extract_model", None) or self.cfg["models"]["extract"],
+            self.cfg["extract"]["temperature"],
         )
+        self.log.info("Using extraction model: %s", self.llm.model)
         if self.ocr_backend != "paddle":
             if not self.cfg.minio_ready:
                 raise RuntimeError(
