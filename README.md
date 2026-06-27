@@ -37,18 +37,22 @@ The repository expects the following environment variables:
 - ALEM_BASE_URL
 - ALEM_API_KEY
 - ALEM_MODEL
+- OCR_BACKEND
+- OCR_LANG
 - MINIO_ENDPOINT
 - MINIO_ACCESS_KEY
 - MINIO_SECRET_KEY
 - MINIO_BUCKET
-- OCR_LANG
+- MINIO_REGION
 - SOURCE_CRS
 - TARGET_CRS
 
 ## Usage
 ```bash
 python scripts/run_pipeline.py --help
-python scripts/run_pipeline.py --stage all
+python scripts/run_pipeline.py --stage coords --max-pages 5
+OCR_BACKEND=paddle python scripts/run_pipeline.py --stage ocr --max-pages 5
+OCR_BACKEND=deepseek python scripts/run_pipeline.py --stage ocr --max-pages 5
 ```
 Supported stages:
 - ocr
@@ -69,7 +73,9 @@ Example files are included in [examples](examples).
 
 ## Limitations
 - This submission is intentionally lightweight and focuses on reproducibility and a clear bridge between OCR extraction and coordinate transformation.
-- It depends on external OCR/LLM services and MinIO for image hosting.
+- The default OCR backend is local PaddleOCR, which avoids MinIO/S3 dependency for demo runs.
+- Deepseek OCR via MinIO remains available as an optional fallback, but it requires S3 PutObject/URL access and may fail on restricted buckets.
+- LLM extraction requires access to the configured extraction model. If model access is denied, the pipeline writes a rule-based fallback JSON artifact instead of failing the Track 1 stage.
 - Full Track 2 map vectorization to GeoJSON/Shapefile is not implemented here.
 
 ## Reproducibility Notes

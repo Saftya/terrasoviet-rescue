@@ -6,7 +6,12 @@ from pathlib import Path
 import fitz  # PyMuPDF
 
 
-def pdf_to_images(pdf_path: str | Path, out_dir: str | Path, dpi: int = 300) -> list[Path]:
+def pdf_to_images(
+    pdf_path: str | Path,
+    out_dir: str | Path,
+    dpi: int = 300,
+    max_pages: int | None = None,
+) -> list[Path]:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -14,7 +19,9 @@ def pdf_to_images(pdf_path: str | Path, out_dir: str | Path, dpi: int = 300) -> 
     mat = fitz.Matrix(dpi / 72, dpi / 72)
     stem = Path(pdf_path).stem
     paths: list[Path] = []
-    for i, page in enumerate(doc):
+    page_limit = doc.page_count if (max_pages is None or max_pages <= 0) else min(doc.page_count, max_pages)
+    for i in range(page_limit):
+        page = doc[i]
         pix = page.get_pixmap(matrix=mat)
         out = out_dir / f"{stem}_p{i + 1:03d}.png"
         pix.save(out)

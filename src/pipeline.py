@@ -7,9 +7,10 @@ from tqdm import tqdm
 
 from .clients.llm_client import LLMClient
 from .clients.ocr_client import OCRClient
+from .clients.paddle_ocr_client import PaddleOCRClient
 from .clients.storage import Storage
 from .config import Config
-from .extract.coordinates import parse_catalog_text
+from .extract.coordinates import parse_catalog_text, postprocess_coordinates
 from .extract.entities import extract_sites
 from .ingest.image_loader import load_images
 from .ingest.manifest import load_map_index, lookup_name
@@ -18,30 +19,42 @@ from .utils.logging_conf import setup_logging
 
 
 class Pipeline:
-    def __init__(self, cfg: Config | None = None):
+    def __init__(self, cfg: Config | None = None, max_pages: int | None = None):
         self.cfg = cfg or Config()
+        self.max_pages = max_pages
         self.log = setup_logging(self.cfg.path("logs"))
-        self.ocr = OCRClient(
-            self.cfg.base_url, self.cfg.api_key,
-            self.cfg["models"]["ocr"], self.cfg["ocr"]["prompt"],
-        )
+        self.ocr_backend = getattr(self.cfg, "ocr_backend", "paddle")
+        self.ocr_lang = getattr(self.cfg, "ocr_lang", "ru")
+        if self.ocr_backend == "paddle":
+            self.ocr = PaddleOCRClient(lang=self.ocr_lang)
+        else:
+            self.ocr = OCRClient(
+                self.cfg.base_url, self.cfg.api_key,
+                self.cfg["models"]["ocr"], self.cfg["ocr"]["prompt"],
+            )
         self.llm = LLMClient(
             self.cfg.base_url, self.cfg.api_key,
             self.cfg["models"]["extract"], self.cfg["extract"]["temperature"],
         )
-        if not self.cfg.minio_ready:
-            raise RuntimeError(
-                "Не настроен MinIO — Deepseek OCR требует публичный URL картинки. "
-                "Впишите MINIO_* в .env."
+        if self.ocr_backend != "paddle":
+            if not self.cfg.minio_ready:
+                raise RuntimeError(
+                    "MinIO is not fully configured for Deepseek OCR. "
+                    "Set MINIO_* in your environment or switch OCR_BACKEND=paddle."
+                )
+            self.storage = Storage(
+                self.cfg.minio["endpoint"], self.cfg.minio["access_key"],
+                self.cfg.minio["secret_key"], self.cfg.minio["bucket"],
+                self.cfg.minio["secure"], self.cfg.minio.get("region", "us-east-1"),
             )
-        self.storage = Storage(
-            self.cfg.minio["endpoint"], self.cfg.minio["access_key"],
-            self.cfg.minio["secret_key"], self.cfg.minio["bucket"],
-            self.cfg.minio["secure"],
-        )
+        else:
+            self.storage = None
 
     def _ocr_local(self, img) -> str:
-        """Грузит локальную картинку в MinIO и распознаёт по presigned-URL."""
+        if self.ocr_backend == "paddle":
+            return self.ocr.ocr_image(str(img))
+        if self.storage is None:
+            raise RuntimeError("Storage client is not initialized for Deepseek OCR")
         url = self.storage.upload_and_url(
             img, expires_hours=self.cfg.minio["expires_hours"]
         )
@@ -60,7 +73,12 @@ class Pipeline:
         texts: list[str] = []
         for pdf in sorted(self.cfg.path("reports").glob("*.pdf")):
             try:
-                pages = pdf_to_images(pdf, interim / "pages", self.cfg["ocr"]["dpi"])
+                pages = pdf_to_images(
+                    pdf,
+                    interim / "pages",
+                    self.cfg["ocr"]["dpi"],
+                    max_pages=self.max_pages,
+                )
                 for img in tqdm(pages, desc=pdf.name):
                     texts.append(self._ocr_local(img))
             except Exception as e:  # noqa: BLE001 — логируем и идём дальше
@@ -72,11 +90,25 @@ class Pipeline:
 
     # --- текст -> JSON участков ---
     def extract(self, text: str) -> list[dict]:
-        sites = extract_sites(text, self.llm, self.cfg["extract"]["system_prompt"])
-        data = [s.model_dump() for s in sites]
-        self._write_json("sites.json", data)
-        self.log.info("Извлечено участков: %d", len(data))
-        return data
+        fallback_payload = None
+        try:
+            sites = extract_sites(text, self.llm, self.cfg["extract"]["system_prompt"])
+            data = [s.model_dump() for s in sites]
+            self._write_json("sites.json", data)
+            self.log.info("Извлечено участков: %d", len(data))
+            return data
+        except Exception as exc:  # noqa: BLE001
+            self.log.warning("LLM extraction failed, using rule-based fallback: %s", exc)
+            fallback_payload = {
+                "document_summary": text[:1500].strip() if text else "",
+                "minerals": [],
+                "locations": [],
+                "numeric_grade_mentions": [],
+                "extraction_mode": "rule_based_fallback",
+                "llm_error": str(exc),
+            }
+            self._write_json("extracted_entities.json", fallback_payload)
+            return [fallback_payload]
 
     # --- OCR плиток карт -> подписи (кросс-валидация + слой Track 3) ---
     def ocr_maps(self) -> dict[str, dict]:
@@ -128,15 +160,31 @@ class Pipeline:
         cat_text = ""
         for pdf in sorted(self.cfg.path("catalogs").glob("*.pdf")):
             try:
-                pages = pdf_to_images(pdf, interim / "catalog_pages", self.cfg["ocr"]["dpi"])
+                pages = pdf_to_images(
+                    pdf,
+                    interim / "catalog_pages",
+                    self.cfg["ocr"]["dpi"],
+                    max_pages=self.max_pages,
+                )
                 for img in pages:
                     cat_text += self._ocr_local(img) + "\n"
             except Exception as e:  # noqa: BLE001
                 self.log.warning("OCR catalog fail %s: %s", pdf.name, e)
-        coords = parse_catalog_text(cat_text)
-        self._write_json("coordinates.json", coords)
-        self.log.info("Распознано координатных точек: %d", len(coords))
-        return coords
+        raw_coords = parse_catalog_text(cat_text)
+        processed = postprocess_coordinates(raw_coords)
+        self._write_json("coordinates.json", processed["raw"])
+        self._write_json("coordinates_valid.json", processed["valid"])
+        self._write_json("coordinates_named.json", processed["named"])
+        self._write_json("rejected_coordinates.json", processed["rejected"])
+        self._write_json("coordinates_wgs84.geojson", processed["geojson"])
+        self.log.info(
+            "Coordinate post-processing counts: raw=%d valid=%d named=%d rejected=%d",
+            processed["counts"]["raw"],
+            processed["counts"]["valid"],
+            processed["counts"]["named"],
+            processed["counts"]["rejected"],
+        )
+        return processed["valid"]
 
     def run(self, stage: str = "all") -> None:
         text = ""

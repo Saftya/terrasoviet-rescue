@@ -28,13 +28,24 @@ class Config:
         if model_override:
             self._cfg["models"]["ocr"] = model_override
 
+        self.ocr_backend = os.environ.get("OCR_BACKEND", "paddle").strip().lower() or "paddle"
+        self.ocr_lang = os.environ.get("OCR_LANG", "ru")
+
         m = self._cfg.get("minio", {})
+
+        minio_secure_raw = os.environ.get("MINIO_SECURE")
+        if minio_secure_raw is None:
+            minio_secure = bool(m.get("secure", True))
+        else:
+            minio_secure = minio_secure_raw.strip().lower() in ("true", "1", "yes", "y")
+
         self.minio = {
             "endpoint": os.environ.get(m.get("endpoint_env", "")),
             "access_key": os.environ.get(m.get("access_key_env", "")),
             "secret_key": os.environ.get(m.get("secret_key_env", "")),
             "bucket": os.environ.get(m.get("bucket_env", "")),
-            "secure": m.get("secure", True),
+            "region": os.environ.get("MINIO_REGION", "us-east-1"),
+            "secure": minio_secure,
             "expires_hours": m.get("url_expires_hours", 2),
         }
 

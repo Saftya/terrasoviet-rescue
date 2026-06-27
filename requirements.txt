@@ -8,5 +8,7 @@ pillow>=10.0
 pandas>=2.0
 pyproj>=3.6
 minio>=7.2
+paddleocr>=2.7.0.3
+paddlepaddle>=2.6.1
 tenacity>=8.2
 tqdm>=4.66

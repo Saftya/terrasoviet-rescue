@@ -10,6 +10,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from minio import Minio
+from minio.error import S3Error
 
 _CT = {
     ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
@@ -19,12 +20,15 @@ _CT = {
 
 class Storage:
     def __init__(self, endpoint: str, access_key: str, secret_key: str,
-                 bucket: str, secure: bool = True):
-        self.client = Minio(endpoint, access_key=access_key,
-                            secret_key=secret_key, secure=secure)
+                 bucket: str, secure: bool = True, region: str | None = None):
+        self.client = Minio(
+            endpoint,
+            access_key=access_key,
+            secret_key=secret_key,
+            secure=secure,
+            region=region or "us-east-1",
+        )
         self.bucket = bucket
-        if not self.client.bucket_exists(bucket):
-            self.client.make_bucket(bucket)
 
     def upload_and_url(self, local_path: str | Path,
                        object_name: str | None = None,
@@ -33,9 +37,14 @@ class Storage:
         local_path = Path(local_path)
         object_name = object_name or f"ocr/{local_path.name}"
         content_type = _CT.get(local_path.suffix.lower(), "image/png")
-        self.client.fput_object(
-            self.bucket, object_name, str(local_path), content_type=content_type
-        )
-        return self.client.presigned_get_object(
-            self.bucket, object_name, expires=timedelta(hours=expires_hours)
-        )
+        try:
+            self.client.fput_object(
+                self.bucket, object_name, str(local_path), content_type=content_type
+            )
+            return self.client.presigned_get_object(
+                self.bucket, object_name, expires=timedelta(hours=expires_hours)
+            )
+        except S3Error as exc:
+            raise RuntimeError(
+                f"MinIO upload failed for bucket '{self.bucket}': {exc}"
+            ) from exc

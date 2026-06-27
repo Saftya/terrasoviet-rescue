@@ -8,11 +8,15 @@ pipeline трансформации / grid-файлы; базовый вариа
 from __future__ import annotations
 
 import re
+from typing import Any
 
-from pyproj import Transformer
+try:
+    from pyproj import Transformer
+except ImportError:  # pragma: no cover - depends on environment availability
+    Transformer = None
 
 # EPSG:4284 (Пулково 1942) -> EPSG:4326 (WGS84). always_xy -> порядок (lon, lat).
-_T = Transformer.from_crs("EPSG:4284", "EPSG:4326", always_xy=True)
+_T = Transformer.from_crs("EPSG:4284", "EPSG:4326", always_xy=True) if Transformer else None
 
 
 def dms_to_decimal(deg: float, minute: float = 0.0, second: float = 0.0) -> float:
@@ -20,6 +24,8 @@ def dms_to_decimal(deg: float, minute: float = 0.0, second: float = 0.0) -> floa
 
 
 def pulkovo_to_wgs84(lat_dd: float, lon_dd: float) -> tuple[float, float]:
+    if _T is None:
+        return lat_dd, lon_dd
     lon, lat = _T.transform(lon_dd, lat_dd)
     return lat, lon
 
@@ -44,3 +50,88 @@ def parse_catalog_text(text: str) -> list[dict]:
         wlat, wlon = pulkovo_to_wgs84(lat, lon)
         out.append({"name": m["name"].strip(), "lat": wlat, "lon": wlon})
     return out
+
+
+def _normalize_name(name: str | None) -> str:
+    if not name:
+        return ""
+    value = name.strip()
+    if value.startswith("I."):
+        return "1." + value[2:]
+    if value.startswith("I") and len(value) > 1 and value[1].isdigit():
+        return "1" + value[1:]
+    return value
+
+
+def postprocess_coordinates(raw_points: list[dict]) -> dict[str, Any]:
+    """Soft-filter coordinates, inherit empty names from the previous non-empty name, and export GeoJSON."""
+    valid_points: list[dict] = []
+    rejected_points: list[dict] = []
+    last_non_empty_name = ""
+
+    for point in raw_points:
+        name = _normalize_name(point.get("name"))
+        lat = point.get("lat")
+        lon = point.get("lon")
+
+        if lat is None or lon is None or not (40 <= lat <= 56 and 46 <= lon <= 88):
+            rejected_points.append(
+                {
+                    "name": name,
+                    "lat": lat,
+                    "lon": lon,
+                    "reject_reason": "outside_valid_bbox",
+                }
+            )
+            continue
+
+        if name:
+            last_non_empty_name = name
+            name_quality = "original_or_normalized"
+            point_role = "named_point"
+        else:
+            name = last_non_empty_name
+            name_quality = "inherited_from_previous"
+            point_role = "continuation_point"
+
+        valid_points.append(
+            {
+                "name": name,
+                "lat": lat,
+                "lon": lon,
+                "name_quality": name_quality,
+                "point_role": point_role,
+                "source_datum": "Pulkovo-1942",
+            }
+        )
+
+    named_points = [p for p in valid_points if p.get("name_quality") == "original_or_normalized"]
+    geojson = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [p["lon"], p["lat"]]},
+                "properties": {
+                    "name": p.get("name", ""),
+                    "point_role": p.get("point_role", "named_point"),
+                    "name_quality": p.get("name_quality", "original_or_normalized"),
+                },
+            }
+            for p in valid_points
+        ],
+    }
+
+    return {
+        "raw": raw_points,
+        "valid": valid_points,
+        "named": named_points,
+        "rejected": rejected_points,
+        "geojson": geojson,
+        "counts": {
+            "raw": len(raw_points),
+            "valid": len(valid_points),
+            "named": len(named_points),
+            "rejected": len(rejected_points),
+        },
+    }
