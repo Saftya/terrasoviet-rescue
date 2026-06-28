@@ -6,19 +6,17 @@ This repository implements a reproducible pipeline for **TerraSoviet Data Rescue
 
 Primary focus:
 
-* **Track 1 — NLP and Document AI for historical geological reports**
-
-  * OCR for scanned Soviet geological PDF reports.
-  * Extraction of geological entities from OCR text.
-  * Structured JSON output for geological sites.
+- **Track 1 — NLP and Document AI for historical geological reports**
+  - OCR for scanned Soviet geological PDF reports.
+  - Extraction of geological entities from OCR text.
+  - Structured JSON output for geological sites.
 
 Additional implemented bridge:
 
-* **Track 3 — Coordinate extraction and WGS84 export**
-
-  * Coordinate extraction from the coordinate catalog included in the Track 1 dataset.
-  * Soft validation and filtering of OCR artifacts.
-  * Export of valid coordinate points to WGS84 GeoJSON.
+- **Track 3 — Coordinate extraction and WGS84 export**
+  - Coordinate extraction from the coordinate catalog included in the Track 1 dataset.
+  - Soft validation and filtering of OCR artifacts.
+  - Export of valid coordinate points to WGS84 GeoJSON.
 
 This project does **not** claim full Track 2 map vectorization. The produced GeoJSON contains extracted coordinate points, not vectorized geological map layers.
 
@@ -94,7 +92,7 @@ rejected = 1
 Coordinate outputs:
 
 ```text
-data/processed/coordinates_raw.json
+data/processed/coordinates.json
 data/processed/coordinates_valid.json
 data/processed/coordinates_named.json
 data/processed/rejected_coordinates.json
@@ -172,7 +170,7 @@ These directories are ignored by Git.
 
 ---
 
-## Setup
+## Setup/ Запуск команд
 
 Create and activate a virtual environment:
 
@@ -232,6 +230,23 @@ OCR and extraction use separate credentials because the OCR key may only have ac
 
 ## How to run
 
+### Place input data first
+
+The pipeline reads inputs from these folders. **If a folder is empty, the matching stage runs but produces no output.**
+
+```text
+data/raw/reports/     # scanned report PDFs   -> stage: extract
+data/raw/catalogs/    # coordinate catalog PDFs -> stage: coords
+data/raw/maps/        # map tiles               -> stage: maps
+data/raw/reference/   # legend images + map_index.csv -> stage: legend
+```
+
+Verify the reports are visible (list must be non-empty):
+
+```bash
+python -c "from src.config import Config; print(list(Config().path('reports').glob('*.pdf')))"
+```
+
 ### Check that the code compiles
 
 ```bash
@@ -247,7 +262,7 @@ python scripts/run_pipeline.py --help
 ### Run Track 1 OCR
 
 ```bash
-python scripts/run_pipeline.py --stage ocr --max-pages 5
+python scripts/run_pipeline.py --stage ocr --max-pages 50
 ```
 
 Output:
@@ -256,28 +271,30 @@ Output:
 data/interim/reports_text.txt
 ```
 
+> `ocr` produces text only, not JSON. To get `sites.json`, run the `extract` stage below.
+
 ### Run Track 1 extraction
 
 ```bash
-python scripts/run_pipeline.py --stage extract
+python scripts/run_pipeline.py --stage extract --max-pages 50
 ```
 
 Output:
 
 ```text
-data/processed/sites.json
+data/processed/sites.json          # or extracted_entities.json on LLM fallback
 ```
 
 ### Run Track 3 coordinate bridge
 
 ```bash
-python scripts/run_pipeline.py --stage coords --max-pages 5
+python scripts/run_pipeline.py --stage coords --max-pages 50
 ```
 
 Outputs:
 
 ```text
-data/processed/coordinates_raw.json
+data/processed/coordinates.json
 data/processed/coordinates_valid.json
 data/processed/coordinates_named.json
 data/processed/rejected_coordinates.json
@@ -287,7 +304,7 @@ data/processed/coordinates_wgs84.geojson
 ### Run the full pipeline
 
 ```bash
-python scripts/run_pipeline.py --stage all --max-pages 5
+python scripts/run_pipeline.py --stage all --max-pages 50
 ```
 
 ---
@@ -321,14 +338,6 @@ raw=64 valid=63 named=40 rejected=1
 
 ---
 
-## Notes on Track 2
-
-This repository does not implement full Track 2 map vectorization.
-
-Track 2 requires extracting vector objects from raster maps, such as geological boundaries, faults, layers, and map features, and exporting them as Shapefile or GeoJSON. The current GeoJSON output is a coordinate-point export from catalog data, not a vectorized geological map.
-
----
-
 ## Reproducibility
 
 The project is designed to be run from the repository root using CLI stages.
@@ -338,8 +347,8 @@ No local absolute paths should be hardcoded.
 The `--max-pages` option is provided for safe and fast demo runs on large scanned PDFs:
 
 ```bash
-python scripts/run_pipeline.py --stage ocr --max-pages 5
-python scripts/run_pipeline.py --stage coords --max-pages 5
+python scripts/run_pipeline.py --stage ocr --max-pages 50
+python scripts/run_pipeline.py --stage coords --max-pages 50
 ```
 
 For larger runs, increase or remove the page limit.
@@ -352,14 +361,12 @@ The following files and directories must not be committed:
 
 ```text
 .env
-.envv
 .venv/
 data/raw/
 data/interim/
 data/processed/
 outputs/
 docs/*.zip
-docs/*.pdf
 ```
 
 Secrets and API keys should only be stored in `.env`.
